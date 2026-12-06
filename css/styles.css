@@ -237,3 +237,10 @@ input, textarea, select {
 @media (orientation: portrait) {
     #orientation-lock { display: flex; }
 }
+
+/* Functions 2 and 3: the track and duck sit near the bottom of the art, so
+   the next/OK buttons are raised to sit above the duck (its head reaches
+   ~67% down the stage) instead of covering the track's right end. */
+.stage.btn-raised button.stage-btn {
+    bottom: 36% !important;
+}

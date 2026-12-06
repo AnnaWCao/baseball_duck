@@ -200,218 +200,246 @@ function backupFilename(b) {
 const FUNCTION_BY_NUMBER = {
     1: 'positive_linear',
     2: 'negative_linear',
-    3: 'quadratic',
+    3: 'inverted_v',
     4: 'exponential_growth'
 };
 
 // ============================================================
 // STAGE GEOMETRY
-// All values are % of the .stage box (which is itself locked to the
-// 2112x1188 background art's aspect ratio -- see css/styles.css).
-// Measured with a pixel-level scan of the actual art (find the gray/white
-// pixel bounding boxes), not by eye -- see the PR/commit notes for the
-// script. Recalibrate the same way if the art moves again.
+// Everything below is measured in PIXELS of the 2112x1188 background art
+// (pixel scans of assets/images/CFL2_fn{1,2,3}_transition*.jpeg) and
+// converted to % of the .stage box with pxX()/pxY(). The .stage box is
+// locked to the art's aspect ratio (css/styles.css), so a % position stays
+// glued to the same spot of the art at any screen size, and trig done in
+// art pixels is true on-screen geometry. Re-measure the same way if the
+// art changes.
 // ============================================================
-const STAGE_ASPECT = 2112 / 1188; // stage width / height, for width%->height% conversions
+const ART_W = 2112, ART_H = 1188;
+const STAGE_ASPECT = ART_W / ART_H; // stage width / height, for width%->height% conversions
+function pxX(px) { return px / ART_W * 100; }   // art px -> % of stage width
+function pxY(py) { return py / ART_H * 100; }   // art px -> % of stage height
 
-const BAR_LEFT   = 1;      // % — left end of the gray slingshot bar (Training_bg.jpeg)
-const BAR_RIGHT  = 38.5;   // % — right end of the bar / fork cup (apple & ball rest + launch point)
-const BAR_Y      = 44.7;   // % — vertical center of the gray bar
-
-const LINE_LEFT   = 38.9;  // % — left end of the white ground line (0% of duck/output scale)
-const LINE_RIGHT  = 92.9;  // % — right end of the white ground line (100% of duck/output scale)
-const LINE_Y       = 66.3; // % — vertical center of the white ground line (duck drag height)
-const LINE_TOP_Y   = 64.9; // % — top edge of the white ground line (ball rests on TOP of it)
-const DUCK_DEFAULT_X = (LINE_LEFT + LINE_RIGHT) / 2;
-
-// Apple's starting position on Intro_1 / Intro_3 (where it sits baked into
-// the background, in the fork) — the free apple element in Intro_2 / Intro_4
-// starts here and can be dragged left along the bar.
-const APPLE_START_X = BAR_RIGHT;
-const APPLE_START_Y = BAR_Y;
-const APPLE_MIN_X   = 3;
-const APPLE_MAX_X   = BAR_RIGHT;
-
-// Ball sprite is rendered at BALL_WIDTH_PCT% of stage WIDTH (see the inline
-// width:3% on every <img id="ball-sprite">, kept in sync with this
-// constant).
-const BALL_WIDTH_PCT  = 3;
-
-// >>> ADJUST THIS ONE NUMBER TO MOVE WHERE THE BALL LANDS VERTICALLY. <<<
-// This is the "top" (vertical center, since the ball is anchored by its own
-// center) the ball animates to at the end of training_feedback. Starting
-// estimate: LINE_TOP_Y minus half the ball's rendered height converted from
-// width% to height% via the stage's aspect ratio (a square image's
-// on-screen height, as a % of stage HEIGHT, is larger than its width%
-// because the stage is wider than it is tall). If the ball still doesn't
-// look like it's resting on the track, just change the number directly —
-// SMALLER = higher up (further from the bottom edge), LARGER = lower down.
-const BALL_LANDING_Y = LINE_TOP_Y - (BALL_WIDTH_PCT * STAGE_ASPECT) / 2 + 3.5;
-
-// ============================================================
-// CFL2-QUADRATIC (function 3) GEOMETRY
-// Function 3 replaces the straight sliding bar with a slingshot that
-// ROTATES around a fixed pivot (its "lower right corner"), sweeping from
-// horizontal (0deg, pointing left/west) to vertical (90deg, pointing
-// straight down/south) through the lower-left arc drawn (dotted) in
-// Intro_5/7/8/9/10/11 and Training_bg_fn3.jpeg. All measured the same way
-// as the constants above: pixel-scan the art, fit a circle to the dotted
-// arc for the pivot + radius, and locate the apple/bar's own bounding box
-// for its rotation anchor. See training_bg_fn3/Intro_5.jpeg if re-measuring.
-//
-// Angle convention used everywhere below: 0 = bar points left (horizontal),
-// 90 = bar points straight down. A point at angle A, distance R from a
-// pivot (Px,Py) is at (Px - R*cos(A), Py + R*sin(A)). Because the stage
-// isn't square, this trig has to run in actual on-screen PIXELS (via
-// getBoundingClientRect()) and get converted back to % afterward --
-// doing it directly in % would draw an ellipse instead of a circle.
-// ============================================================
-const SLING_MIN_ANGLE = 0;
-const SLING_MAX_ANGLE = 90;
-
-// -- Familiarization (Fam_3/7/10): apple_slingshot.png, draggable by the child --
-const FN3_FAM_PIVOT_X = 38.8;  // % — pivot (fork), Intro_5/6/7/8/9/10/11 share this layout
-const FN3_FAM_PIVOT_Y = 42.8;  // %
-const FN3_FAM_RADIUS  = 12.4;  // % of stage width — pivot-to-apple distance at rest
-
-// apple_slingshot.png is a 414x124 canvas; its bar's lower-right corner
-// (measured at (381,67)px) is the rotation anchor, as a % of the image's
-// OWN box -- used as both transform-origin and the translate that pins
-// that point to FN3_FAM_PIVOT_X/Y regardless of rendered size (see
-// buildRotatingDragTrial).
-const APPLE_SLING_ANCHOR_X  = 92.0;  // %
-const APPLE_SLING_ANCHOR_Y  = 54.0;  // %
-const APPLE_SLING_WIDTH_PCT = 19;  // rendered width, % of stage width (tuned so the anchor-to-apple distance equals FN3_FAM_RADIUS)
-
-// Starting angles matching where apple_slingshot sits baked into
-// Intro_5 / Intro_8 / Intro_10 respectively (measured from the apple's
-// pixel position relative to the pivot above).
-const FAM3_START_ANGLE  = 0;
-const FAM7_START_ANGLE  = 19;
-const FAM10_START_ANGLE = 43;
-
-// -- Training/testing (Training_bg_fn3.jpeg): separate ball + slingshot elements,
-//    NOT draggable -- their angle is set directly from the trial's input value.
-//    Only the duck is interactive (reuses LINE_LEFT/RIGHT/Y/TOP_Y above, which
-//    measured identically on Training_bg_fn3.jpeg as on Training_bg.jpeg).
-const FN3_PIVOT_X = 38.6;  // %
-const FN3_PIVOT_Y = 43.2;  // %
-const FN3_RADIUS  = 14.0;  // % of stage width
-
-// slingshot.png (plain bar, no apple) is a 370x113 canvas; its bar's
-// lower-right corner (measured at (335,74)px) is the rotation anchor.
-const SLINGSHOT_ANCHOR_X  = 90.5; // %
-const SLINGSHOT_ANCHOR_Y  = 65.5; // %
-const SLINGSHOT_WIDTH_PCT = 17.4; // tuned so its radius equals FN3_RADIUS
-
-// >>> ADJUST THIS TO ALIGN THE BALL WITH THE GRAY BAR. <<<
-// slingshot.png's rotation anchor (335,74) sits slightly below the bar's
-// true centerline at the tip (38,65) -- a pure single-radius point (what
-// FN3_RADIUS alone gives you) therefore lands a hair off the bar. This is
-// the perpendicular-to-the-bar correction (same "% of stage width" unit as
-// FN3_RADIUS), applied in the bar's own rotating frame via arcPoint() so it
-// stays correct at every angle, not just one. Starting estimate derived
-// from slingshot.png's own pixel measurements: (Δy/|Δx|)*FN3_RADIUS =
-// (-9/297)*14.0. NEGATIVE moves the ball toward the bar from below (up, at
-// angle=0); POSITIVE moves it further away (down, at angle=0).
-const FN3_BALL_PERP_OFFSET = -0.42;
-
-// >>> ADJUST THIS TO CHANGE HOW HIGH THE BALL LOFTS. <<<
-// Purely cosmetic (true_output always fixes the final landing X) -- how far
-// ABOVE the pivot's height the ball rises mid-flight at a 90deg launch.
-// Scales down to 0 as angle -> 0 (a flat shot never rises, same half-parabola
-// as the original mechanic); scales up to this full value as angle -> 90.
-const FN3_MAX_RISE_PCT = 18;
-
-// input (0-100, from config/functions.js) -> launch angle (0-90deg).
-// Simplest reading of "translate input into a percentage then into an
-// angle": percentage = input/100, angle = percentage * 90. Since function 3
-// (quadratic) is already symmetric/inverted-U shaped in its outputs, this
-// linear map alone reproduces the "short at low angle, far near 45deg,
-// short-but-high near 90deg" story described in the task spec -- the
-// physical realism is in the ANIMATION shape (see buildFn3LandingFeedbackTrial),
-// not in re-deriving true_output from the angle (true_output always comes
-// straight from functions.js, unchanged).
-function inputToAngle(inputValue) {
-    return (inputValue / 100) * 90;
+// ---- White track (one per function: the fn1 track sits higher, the fn3
+//      track starts at the foot of the blue stand). left/right = centers of the end
+//      ticks = 0% / 100% of the output scale; top = top edge of the line.
+const TRACKS = {
+    1: { left: 824,   right: 1960.5, top: 793 },
+    2: { left: 824,   right: 1960.5, top: 1027 },
+    3: { left: 486,   right: 1622.5, top: 1027 }
+};
+function trackX(track, outputPct) {        // output % -> stage x %
+    return pxX(track.left + (outputPct / 100) * (track.right - track.left));
+}
+function trackOutput(track, xPct) {        // stage x % -> output %
+    return (xPct * ART_W / 100 - track.left) / (track.right - track.left) * 100;
 }
 
-// Computes the .stage box's on-screen rect WITHOUT touching the DOM, by
-// replicating its CSS sizing formula (width: min(100dvw, 100dvh*ASPECT);
-// height: min(100dvh, 100dvw/ASPECT); centered via inset:0 + margin:auto).
-// arcPoint() needs this from inside a trial's `stimulus` function, which
-// jsPsych calls to build the HTML string BEFORE inserting it into the page
-// -- at that point .stage doesn't exist in the DOM yet, so
-// document.querySelector('.stage').getBoundingClientRect() would throw.
-// Computing it from the viewport instead works in every context.
-function stageRectFromWindow() {
+// ---- Ball (assets/images/baseball.png, 525x525). The visible ball (outer
+// edge of its black ring) spans x 24-497, y 27-500px of the sprite: its
+// diameter is 474/525 of the sprite's width and its center sits at
+// (49.6%, 50.2%) of the sprite box. Every ball is sized and positioned by its
+// VISIBLE center/diameter, so "ball position" always means the ball's center.
+// The transition art draws the baseball 48px across (ring fit, all 3 functions).
+const BALL_VISIBLE_FRACTION = 474 / 525;
+const BALL_VISIBLE_CENTER_X = 49.62;  // % of sprite box
+const BALL_VISIBLE_CENTER_Y = 50.19;  // % of sprite box
+const BALL_DIAM_PX  = 48;             // the ball as drawn in the transition art
+const BALL_DIAM_PCT = pxX(BALL_DIAM_PX);
+
+// >>> ADJUST TO MOVE WHERE THE BALL COMES TO REST ON THE TRACK. <<<
+// 0 = the ball's bottom touches the top of the white line. Positive = lower.
+const BALL_LANDING_NUDGE_PX = 0;
+
+// Ball center (stage y %) when a ball of diamPct (% of stage width) rests on the track.
+function landingCenterY(track, diamPct) {
+    var radiusPx = (diamPct / 100) * ART_W / 2;
+    return pxY(track.top - radiusPx + BALL_LANDING_NUDGE_PX);
+}
+
+// ---- Duck (assets/images/duck.png, 291x231). Its functional point is the
+// red dot on the glove: dot center x = 95px = 32.5% of the sprite (the CSS
+// .anchor-duck-arrow transform pins that x, and the tip of the dot's tail,
+// y 191px = 82.7%, to the sprite's left/top). The transition art draws the
+// duck at 1:1 scale, so it's rendered 291px wide here too, with its feet
+// (6px below the tail tip) on the top of the white line.
+const DUCK_WIDTH_PCT = pxX(291);
+function duckTopY(track) { return pxY(track.top - 6); }
+
+// ---- Function 1: ball on the horizontal gray bar (CFL2_fn1_transition*.jpeg).
+// Input = distance of the ball from the slingshot fork (0 = at the fork,
+// 100 = the bar's far left end). Ball centers as drawn in the art.
+const FN1_BALL_Y      = pxY(529);
+const FN1_INPUT0_X    = pxX(796);   // ball in the fork (art), also the launch point
+const FN1_INPUT100_X  = pxX(46);    // bar's left end (22px) + ball radius (24px)
+function fn1BallX(inputValue) {
+    return FN1_INPUT0_X + (inputValue / 100) * (FN1_INPUT100_X - FN1_INPUT0_X);
+}
+
+// ---- Function 2: input = the ball's DIAMETER (CFL2_fn2_transition*.jpeg).
+// The slingshot is baked into the art at a fixed angle: the gray bar runs
+// from (137, 944) to its upper-right tip (345.4, 740.3)px, rising 44.4deg.
+// The ball always sits on that tip and is launched from there along the bar.
+// In the art the 48px ball's center is at (350, 732): (+0.19, -0.35) ball
+// radii from the tip; bigger balls keep that same offset in radii, so they
+// rest on the tip the same way.
+const FN2_TIP_PX = { x: 345.4, y: 740.3 };
+const FN2_BALL_OFFSET_R = { x: 0.19, y: -0.35 };
+const FN2_LAUNCH_ELEVATION_DEG = 44.4;
+
+// >>> ADJUST THESE TO CHANGE THE BALL SIZE RANGE. <<<
+// Visible diameter, % of stage width, at input 0 and input 100, linear in
+// between: input 0 = the art's 48px ball, input 100 = 252px (5.25x).
+// Testing inputs 5-95 -> 58-241px (the largest is 5.0x the art's ball),
+// training 25-75 -> 99-201px.
+const FN2_DIAM_MIN_PCT = pxX(48);
+const FN2_DIAM_MAX_PCT = pxX(252);
+function inputToDiameter(inputValue) {
+    return FN2_DIAM_MIN_PCT + (inputValue / 100) * (FN2_DIAM_MAX_PCT - FN2_DIAM_MIN_PCT);
+}
+function fn2BallCenter(diamPct) {
+    var r = (diamPct / 100) * ART_W / 2;
+    return { x: pxX(FN2_TIP_PX.x + FN2_BALL_OFFSET_R.x * r), y: pxY(FN2_TIP_PX.y + FN2_BALL_OFFSET_R.y * r) };
+}
+
+// ---- Function 3: cannon on the blue stand (CFL2_fn3_transition*.jpeg,
+// trials on CFL2_fn3_background.jpeg). launcher.png rotates around the
+// wheel's center; wheel.png sits on top of it.
+// Angle convention (the dotted half circle): 0deg = barrel points straight
+// UP, 90deg = points RIGHT (flat, toward the track), 180deg = points straight
+// DOWN. Measured from the art:
+//   pivot = wheel hub center  (489, 584)px
+//   ball at rest: on the barrel axis, 174px from the pivot (just past the
+//     muzzle; the transition art's 45deg ball is at (610.5, 460))
+//   launcher.png (959x736): barrel axis 19.0deg above horizontal; the point
+//     that sits on the pivot is (139.9, 543.1)px; drawn at 0.18x scale
+//   wheel.png (553x617): wheel center (276.5, 304.5)px; drawn at 0.187x scale
+//     (96px across, as in the art)
+const FN3_PIVOT_PX  = { x: 489, y: 584 };
+const FN3_BALL_R_PX = 174;
+const LAUNCHER_WIDTH_PCT   = pxX(959 * 0.18);
+const LAUNCHER_ANCHOR_X    = 139.9 / 959 * 100;   // % of launcher.png's own box
+const LAUNCHER_ANCHOR_Y    = 543.1 / 736 * 100;
+const LAUNCHER_AXIS_DEG    = 19.0;                // barrel elevation in the unrotated png
+const WHEEL_WIDTH_PCT      = pxX(553 * 0.187);
+const WHEEL_CENTER_X       = 276.5 / 553 * 100;   // % of wheel.png's own box
+const WHEEL_CENTER_Y       = 304.5 / 617 * 100;
+
+// Ball center (art px) when resting at the muzzle at `angle`.
+function fn3BallRestPx(angle) {
+    var r = angle * Math.PI / 180;
+    return { x: FN3_PIVOT_PX.x + FN3_BALL_R_PX * Math.sin(r),
+             y: FN3_PIVOT_PX.y - FN3_BALL_R_PX * Math.cos(r) };
+}
+
+// Cannon angle for a function-3 trial: the input IS the angle, uniformly,
+// 0 -> 0deg (up), 50 -> 90deg (flat), 100 -> 180deg (down). Training inputs
+// 25..75 therefore span 45..135deg in even 18deg steps.
+function fn3Angle(inputValue) {
+    return inputValue * 1.8;
+}
+
+// Function-3 flight, in art px, from the ball's rest point at the muzzle to
+// true_output on the track (y = max(0, 100 - 2.25|x-50|), config/functions.js):
+//   * angle < 90 (barrel up): a projectile arc under vertical gravity,
+//     launched along the barrel -- the steeper the barrel, the higher the arc.
+//   * angle 90-180 (barrel flat or down): a HALF PARABOLA -- the ball leaves
+//     the muzzle horizontally (the vertex is at the muzzle), x moves at
+//     constant speed and y falls with t^2 to the landing spot.
+// Returns { at(t) -> {x, y} (art px), peakY, lengthPx }.
+function fn3FlightPx(angle, trueOutput) {
+    var T = TRACKS[3];
+    var Q = fn3BallRestPx(angle);
+    var L = { x: T.left + (trueOutput / 100) * (T.right - T.left),
+              y: T.top - BALL_DIAM_PX / 2 + BALL_LANDING_NUDGE_PX };
+    var dx = L.x - Q.x, dy = L.y - Q.y;                // dy > 0: landing is below
+    var k  = (angle < 90) ? dx * Math.tan((90 - angle) * Math.PI / 180) : 0;  // initial rise
+    var a  = dy + k;
+    var peakY = (k > 0) ? Q.y - k * k / (4 * a) : Q.y;
+    return {
+        at: function(t) { return { x: Q.x + dx * t, y: Q.y - k * t + a * t * t }; },
+        peakY: peakY,
+        lengthPx: Math.hypot(dx, dy) + 2 * (Q.y - peakY)
+    };
+}
+
+// ============================================================
+// PROJECTILE HELPER
+// Builds a parabolic path, in stage %, from a launch point to a fixed
+// landing point -- the landing X always comes from true_output; the launch
+// angle only sets the SHAPE. With x moving at constant speed and y under
+// constant downward acceleration, y(t) = y0 - k*t + a*t^2 is exactly
+// projectile motion; k comes from the launch direction, and a is whatever
+// makes the ball arrive at the landing point.
+//   elevationDeg: launch direction, degrees above horizontal (negative = down).
+// Returns a function t (0..1) -> {x, y} and the peak height reached.
+// ============================================================
+function projectilePath(x0, y0, x1, y1, elevationDeg) {
+    var dx  = x1 - x0;
+    var dy  = y1 - y0;                       // > 0: landing is below the launch point
+    // slope in % units: a pixel slope of tan(elev) is tan(elev)*ASPECT in % (y% / x%).
+    var k   = dx * Math.tan(elevationDeg * Math.PI / 180) * STAGE_ASPECT;
+    var a   = dy + k;
+    var peakY = (k > 0) ? y0 - k * k / (4 * a) : y0;
+    return {
+        at: function(t) { return { x: x0 + dx * t, y: y0 - k * t + a * t * t }; },
+        peakY: peakY
+    };
+}
+
+// Runs a list of path segments back to back on `ball` ({path, duration}),
+// then calls onDone.
+function animatePath(ball, segments, onDone) {
+    var i = 0;
+    (function next() {
+        if (i >= segments.length) { if (onDone) onDone(); return; }
+        var seg = segments[i++];
+        animate(seg.duration, function(t) {
+            var p = seg.path(t);
+            ball.style.left = p.x + '%';
+            ball.style.top  = p.y + '%';
+        }, next);
+    })();
+}
+
+// rAF-driven tween. onUpdate receives progress in [0,1].
+function animate(duration, onUpdate, onComplete) {
+    var start = null;
+    function frame(ts) {
+        if (start === null) start = ts;
+        var t = duration > 0 ? Math.min(1, (ts - start) / duration) : 1;
+        onUpdate(t);
+        if (t < 1) {
+            requestAnimationFrame(frame);
+        } else if (onComplete) {
+            onComplete();
+        }
+    }
+    requestAnimationFrame(frame);
+}
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+// The .stage box's on-screen rect: the real element when it exists, else
+// an estimate from the window (same sizing formula as the CSS). Used to lay
+// the video trials' next button over the letterboxed video.
+function stageRect() {
+    var el = document.querySelector('.stage') ||
+             document.getElementById('jspsych-video-button-response-stimulus');
+    if (el) {
+        var r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return r;
+    }
     var vw = window.innerWidth, vh = window.innerHeight;
     var width  = Math.min(vw, vh * STAGE_ASPECT);
     var height = width / STAGE_ASPECT;
     return { left: (vw - width) / 2, top: (vh - height) / 2, width: width, height: height };
 }
 
-// The real on-screen .stage box when it exists, else the window estimate
-// above. The estimate uses window.innerWidth/innerHeight while the CSS sizes
-// .stage with dvw/dvh -- on iPad Safari those disagree whenever the toolbar
-// shows/hides or in Split View, which drifted the fn3 ball/slingshot and
-// drag angle. So stimulus functions use the estimate (no stage yet) and
-// on_load / drag handlers re-measure against the real box.
-function stageRect() {
-    var el = document.querySelector('.stage');
-    if (el) {
-        var r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) return r;
-    }
-    return stageRectFromWindow();
-}
-
-// Computes where a point at `angleDeg` and `radiusPct` (of stage WIDTH) from
-// a pivot (in % of stage) actually lands, in real pixels first (so the
-// stage's non-square aspect ratio doesn't warp the circle into an ellipse),
-// then converted back to %. `perpOffsetPct` (same unit as radiusPct) shifts
-// the point PERPENDICULAR to the pivot->point line, in the bar's own
-// rotating frame -- i.e. the offset direction turns together with angleDeg,
-// so a correction that's right at one angle stays right at every angle.
-// Needed because slingshot.png's rotation anchor (its bottom-right corner)
-// isn't exactly on the bar's centerline, so a pure single-radius point sits
-// slightly off the bar; see FN3_BALL_PERP_OFFSET.
-function arcPoint(pivotXPct, pivotYPct, radiusPct, angleDeg, perpOffsetPct) {
-    perpOffsetPct = perpOffsetPct || 0;
-    var rect = stageRect();
-    var pivotXPx = (pivotXPct / 100) * rect.width;
-    var pivotYPx = (pivotYPct / 100) * rect.height;
-    var radiusPx = (radiusPct / 100) * rect.width;
-    var perpPx   = (perpOffsetPct / 100) * rect.width;
-    var rad = (angleDeg * Math.PI) / 180;
-    var xPx = pivotXPx - radiusPx * Math.cos(rad) + perpPx * Math.sin(rad);
-    var yPx = pivotYPx + radiusPx * Math.sin(rad) + perpPx * Math.cos(rad);
-    return { xPct: (xPx / rect.width) * 100, yPct: (yPx / rect.height) * 100 };
-}
-
-// Inverse of arcPoint: given a pointer's client (viewport) position, returns
-// the angle (deg, clamped to [SLING_MIN_ANGLE, SLING_MAX_ANGLE]) from the
-// pivot to that position. Used while dragging apple_slingshot.
-function angleFromClientPoint(pivotXPct, pivotYPct, clientX, clientY) {
-    var rect = stageRect();
-    var pivotScreenX = rect.left + (pivotXPct / 100) * rect.width;
-    var pivotScreenY = rect.top  + (pivotYPct / 100) * rect.height;
-    var dx = clientX - pivotScreenX;
-    var dy = clientY - pivotScreenY;
-    var angleDeg = (Math.atan2(dy, -dx) * 180) / Math.PI;
-    return Math.max(SLING_MIN_ANGLE, Math.min(SLING_MAX_ANGLE, angleDeg));
-}
-
-// Renders a rotating sprite (apple_slingshot.png or slingshot.png) pinned by
-// its own ANCHOR point (a % of the image's own box, e.g. its lower-right bar
-// corner) to a fixed PIVOT point on the stage, at ANGLE degrees. The wrapper
-// is positioned at the pivot but sized 100%/100% (of .stage, its own
-// containing block) rather than 0/0 -- percentage widths on the <img> child
-// resolve against the WRAPPER's width, so a zero-size wrapper would force
-// the sprite to render at zero size (invisible) instead of opts.widthPct%
-// of the stage. pointer-events:none on the wrapper keeps its now-large
-// bounding box from intercepting drags meant for other sprites/buttons;
-// the <img> re-enables pointer-events itself via .drag-sprite when draggable.
+// Renders a rotating sprite pinned by its own ANCHOR point (a % of the
+// image's own box) to a fixed PIVOT point on the stage, rotated
+// counter-clockwise by angleDeg. The wrapper is positioned at the pivot but
+// sized 100%/100% (of .stage) so the <img>'s % width resolves against the
+// stage width; pointer-events:none keeps it from intercepting drags.
 function rotatingSpriteHtml(opts) {
     return '<div class="pivot-anchor" style="position:absolute; left:' + opts.pivotX + '%; top:' + opts.pivotY + '%; width:100%; height:100%; pointer-events:none;">' +
         '<img id="' + opts.id + '" class="' + (opts.extraClass || '') + '" src="' + opts.src + '" ' +
@@ -449,11 +477,11 @@ document.body.insertAdjacentHTML('beforeend', `
 
         <div style="margin:24px 0;">
             <label style="display:block; font-weight:bold; font-size:20px; margin-bottom:8px;">Function:</label>
-            <input type="number" id="function-input" min="1" max="4" step="1"
+            <input type="number" id="function-input" min="1" max="3" step="1"
                    style="width:100%; padding:18px; font-size:22px; box-sizing:border-box;
                           border:1px solid #ccc; border-radius:8px;">
             <div style="font-size:15px; color:#666; margin-top:8px;">
-                1 = positive linear, 2 = negative linear, 3 = quadratic, 4 = exponential growth
+                1 = positive linear, 2 = negative linear, 3 = inverted V
             </div>
         </div>
 
@@ -540,8 +568,9 @@ document.getElementById('start-btn').addEventListener('click', function() {
 
     if (!pid) { err.textContent = 'Enter a Participant ID.'; return; }
     if (!age || age < 3 || age > 12) { err.textContent = 'Enter a valid age (3–12).'; return; }
-    if (!fnNum || fnNum < 1 || fnNum > 4) {
-        err.textContent = 'Enter a Function number (1, 2, 3, or 4).'; return;
+    // Function 4 (exponential) has no CFL2 art, so only 1-3 can run.
+    if (!fnNum || fnNum < 1 || fnNum > 3) {
+        err.textContent = 'Enter a Function number (1, 2, or 3).'; return;
     }
 
     // Best-effort fullscreen for the kiosk / iPad session. Non-blocking.
@@ -646,92 +675,154 @@ function runExperiment(pid, age, fnNum) {
         return btnGrp;
     }
 
-    function stageHtml(bgSrc, extraHtml) {
-        return '<div class="stage"><img class="stage-bg" src="' + bgSrc + '">' +
+    // raised: put the next/OK button above the duck and track (fn 2/3).
+    function stageHtml(bgSrc, extraHtml, raised) {
+        return '<div class="stage' + (raised ? ' btn-raised' : '') + '"><img class="stage-bg" src="' + bgSrc + '">' +
                (extraHtml || '') + '</div>';
     }
 
-    // rAF-driven tween. onUpdate receives progress in [0,1].
-    function animate(duration, onUpdate, onComplete) {
-        var start = null;
-        function frame(ts) {
-            if (start === null) start = ts;
-            var t = Math.min(1, (ts - start) / duration);
-            onUpdate(t);
-            if (t < 1) {
-                requestAnimationFrame(frame);
-            } else if (onComplete) {
-                onComplete();
-            }
-        }
-        requestAnimationFrame(frame);
+    var FN = FUNCTIONS[fnNum];
+    if (!FN) { console.error('No function definition for fnNum=' + fnNum); return; }
+
+    // ---- This function's art: CFL2_fn{N}_transition.jpeg / 2 / 3 are the
+    // "Pass 1/2/3" screens before each training block; transition4 is the
+    // empty scene used for every training/testing trial and the testing
+    // block screens.
+    var IMG = 'assets/images/CFL2_fn' + fnNum + '_';
+    var PASS_BG   = [IMG + 'transition.jpeg', IMG + 'transition2.jpeg', IMG + 'transition3.jpeg'];
+    // Function 3 has no transition4: its trials and testing block screens
+    // use CFL2_fn3_background.jpeg (no cannon -- the trials draw it as
+    // launcher.png at each trial's angle).
+    var TRIAL_BG  = (fnNum === 3) ? IMG + 'background.jpeg' : IMG + 'transition4.jpeg';
+    var TEST_BLOCK_BG = TRIAL_BG;
+    // Functions 2 and 3: the duck and track sit low, so the next/OK buttons
+    // are raised above them (see .btn-raised in css/styles.css).
+    var RAISE_BTNS = (fnNum === 2 || fnNum === 3);
+    var INTRO_VIDEO = 'assets/videos/CFL2_fn' + fnNum + '_intro.mp4';
+    var INTRO_VIDEO_SEC = { 1: 42.7, 2: 47.3, 3: 40.6 }[fnNum];
+
+    var TRACK = TRACKS[fnNum];
+    var DUCK_DEFAULT_X = (pxX(TRACK.left) + pxX(TRACK.right)) / 2;
+    var DUCK_MIN_X = pxX(TRACK.left), DUCK_MAX_X = pxX(TRACK.right);
+
+    // The duck can't be moved until this long after the trial starts.
+    var DUCK_UNLOCK_MS = 2000;
+
+    function ballImgHtml(pos, diamPct) {
+        return '<img id="ball-sprite" class="drag-sprite is-locked" src="assets/images/baseball.png" ' +
+            'style="left:' + pos.x + '%; top:' + pos.y + '%; width:' + (diamPct / BALL_VISIBLE_FRACTION) + '%; ' +
+            'transform:translate(-' + BALL_VISIBLE_CENTER_X + '%, -' + BALL_VISIBLE_CENTER_Y + '%);">';
+    }
+    function duckImgHtml(xPct, locked) {
+        return '<img id="duck-sprite" class="drag-sprite anchor-duck-arrow' + (locked ? ' is-locked' : '') + '" ' +
+            'src="assets/images/duck.png" style="left:' + xPct + '%; top:' + duckTopY(TRACK) + '%; width:' + DUCK_WIDTH_PCT + '%;">';
     }
 
-    function lerp(a, b, t) { return a + (b - a) * t; }
+    // ================================================================
+    // PER-FUNCTION SCENE
+    // scene(input, output) -> {
+    //   html:     the ball (+ cannon for function 3) at rest,
+    //   segments: the feedback animation, as animatePath() segments,
+    //   data:     extra trial-data columns }
+    // ================================================================
+    function scene(inputValue, trueOutput) {
+        var landingX = trackX(TRACK, trueOutput);
 
-    // ================================================================
-    // buildAudioGatedTrial(opts)
-    // Static background + one audio clip. By default a next button stays
-    // hidden until the audio finishes (or a 15s fallback fires) and the
-    // child taps it to continue. Pass opts.autoAdvance = true to instead
-    // advance immediately once the audio ends, with no button shown at all
-    // (the button element still exists, hidden, so jsPsych has a response
-    // to advance on -- it's just auto-clicked instead of revealed).
-    // ================================================================
-    function buildAudioGatedTrial(opts) {
+        if (fnNum === 2) {
+            // Ball size encodes the input (48px -> 252px); it always sits on
+            // the slingshot's tip and flies along the bar (44.4deg) in a parabola.
+            var diam  = inputToDiameter(inputValue);
+            var start = fn2BallCenter(diam);
+            var arc2  = projectilePath(start.x, start.y, landingX, landingCenterY(TRACK, diam),
+                                       FN2_LAUNCH_ELEVATION_DEG);
+            return {
+                html: ballImgHtml(start, diam),
+                segments: [{ duration: 1100, path: arc2.at }],
+                data: { ball_diameter_pct: diam }
+            };
+        }
+
+        if (fnNum === 3) {
+            var angle = fn3Angle(inputValue);
+            var restPx = fn3BallRestPx(angle);
+            var rest = { x: pxX(restPx.x), y: pxY(restPx.y) };
+            var flight = fn3FlightPx(angle, trueOutput);
+            var seg = {
+                duration: Math.round(Math.max(700, Math.min(1800, 500 + 0.5 * flight.lengthPx))),
+                path: function(t) { var p = flight.at(t); return { x: pxX(p.x), y: pxY(p.y) }; }
+            };
+            return {
+                html: rotatingSpriteHtml({
+                        id: 'launcher-sprite', src: 'assets/images/launcher.png',
+                        pivotX: pxX(FN3_PIVOT_PX.x), pivotY: pxY(FN3_PIVOT_PX.y),
+                        anchorX: LAUNCHER_ANCHOR_X, anchorY: LAUNCHER_ANCHOR_Y,
+                        widthPct: LAUNCHER_WIDTH_PCT,
+                        // CCW rotation that turns the png's 19deg barrel to elevation 90 - angle
+                        angleDeg: (90 - angle) - LAUNCHER_AXIS_DEG
+                      }) +
+                      '<img id="wheel-sprite" src="assets/images/wheel.png" style="position:absolute; ' +
+                        'left:' + pxX(FN3_PIVOT_PX.x) + '%; top:' + pxY(FN3_PIVOT_PX.y) + '%; width:' + WHEEL_WIDTH_PCT + '%; ' +
+                        'transform:translate(-' + WHEEL_CENTER_X + '%, -' + WHEEL_CENTER_Y + '%); pointer-events:none;">' +
+                      ballImgHtml(rest, BALL_DIAM_PCT),
+                segments: [seg],
+                data: { launch_angle_deg: angle }
+            };
+        }
+
+        // Function 1: ball on the bar; rolls to the fork, then falls in a
+        // half parabola (zero initial vertical speed: x linear in time, y
+        // grows with t^2) onto the track.
+        var startX = fn1BallX(inputValue);
+        var landY1 = landingCenterY(TRACK, BALL_DIAM_PCT);
         return {
-            type: jsPsychHtmlButtonResponse,
-            stimulus: stageHtml(opts.background),
-            choices: ['next'],
-            button_html: function() {
-                return '<button id="gated-next-btn" class="jspsych-btn stage-btn" ' +
-                       'style="display:none;"><img src="assets/images/next_button.png"></button>';
-            },
-            data: { task: opts.task },
-            on_load: function() {
-                anchorBtnGroupInStage();
-                var audio = playAudio(opts.audio);
-
-                var revealed = false;
-                function revealBtn() {
-                    if (revealed) return;
-                    revealed = true;
-                    var btn = document.getElementById('gated-next-btn') ||
-                              document.querySelector('.stage button');
-                    if (!btn) return;
-                    if (opts.autoAdvance) {
-                        btn.click();
-                    } else {
-                        btn.style.display = 'inline-block';
-                        btn.addEventListener('click', function() {
-                            playAudio('assets/audio/button_click.mp3');
-                        });
-                    }
-                }
-                audio.addEventListener('ended', revealBtn);
-                audio.addEventListener('error', revealBtn);
-                setTimeout(revealBtn, 15000);
-            },
-            on_finish: function() { stopAllAudio(); }
+            html: ballImgHtml({ x: startX, y: FN1_BALL_Y }, BALL_DIAM_PCT),
+            segments: [
+                { duration: 700, path: function(t) { return { x: lerp(startX, FN1_INPUT0_X, t), y: FN1_BALL_Y }; } },
+                { duration: 700, path: function(t) {
+                    return { x: lerp(FN1_INPUT0_X, landingX, t), y: lerp(FN1_BALL_Y, landY1, t * t) };
+                } }
+            ],
+            data: {}
         };
     }
 
     // ================================================================
-    // buildVideoTrial(src, task, durationSec)
-    // Plays a video full-screen in the stage frame; auto-advances when done.
-    // Two fallbacks so a video can never strand the session (there's no
-    // button to press): if it hasn't started ~2.5 s in (iPad autoplay blocked,
-    // e.g. Low Power Mode), a Play button appears for the experimenter; and
-    // the trial ends on its own durationSec + 20 s after it starts regardless.
-    // durationSec values are the clips' measured lengths -- update them if a
-    // video is replaced with a longer one.
+    // buildImageNextTrial(bg, task, extraData)
+    // A static image with the next button (pass screens, testing block screens).
     // ================================================================
-    function buildVideoTrial(src, task, durationSec) {
+    function buildImageNextTrial(bg, task, extraData) {
+        return {
+            type: jsPsychHtmlButtonResponse,
+            stimulus: stageHtml(bg, '', RAISE_BTNS),
+            choices: ['next'],
+            button_html: nextBtnHtml,
+            data: Object.assign({ task: task }, extraData || {}),
+            on_load: function() {
+                anchorBtnGroupInStage();
+                addBtnSound();
+            }
+        };
+    }
+
+    // ================================================================
+    // buildVideoTrial(src, task, durationSec, holdMs)
+    // Plays a video in the stage frame and moves on by itself holdMs after it
+    // finishes (the last frame stays up meanwhile). No button: the plugin's
+    // "button after the video" never showed reliably, so the session sat
+    // until the time-limit fallback (~1 min). "Finished" = the ended event OR
+    // playback reaching the last 0.25 s, whichever comes first. Two
+    // fallbacks so a video can never strand the session: if it hasn't
+    // started ~2.5 s in (iPad autoplay blocked, e.g. Low Power Mode), a Play
+    // button appears for the experimenter; and the trial ends on its own
+    // durationSec + 20 s after it starts regardless. durationSec values are
+    // the clips' measured lengths -- update them if a video is replaced.
+    // ================================================================
+    function buildVideoTrial(src, task, durationSec, holdMs) {
         return {
             type: jsPsychVideoButtonResponse,
             stimulus: [src],
             choices: [],
-            trial_ends_after_video: true,
+            trial_ends_after_video: false,
             response_allowed_while_playing: false,
             trial_duration: Math.round((durationSec + 20) * 1000),
             data: { task: task },
@@ -740,8 +831,20 @@ function runExperiment(pid, age, fnNum) {
                 window._videoTrialInfo = { autoplayBlocked: false, ended: false };
                 if (!video) return;
                 video.setAttribute('playsinline', '');
-                video.addEventListener('ended', function() {
+
+                var finishing = false;
+                function videoDone() {
+                    if (finishing) return;
+                    finishing = true;
                     if (window._videoTrialInfo) window._videoTrialInfo.ended = true;
+                    jsPsych.pluginAPI.setTimeout(function() {
+                        video.pause();
+                        jsPsych.finishTrial({});
+                    }, holdMs || 0);
+                }
+                video.addEventListener('ended', videoDone);
+                video.addEventListener('timeupdate', function() {
+                    if (video.duration && video.currentTime >= video.duration - 0.25) videoDone();
                 });
                 jsPsych.pluginAPI.setTimeout(function() {
                     if (!video.paused || video.ended || video.currentTime > 0.1) return;
@@ -770,129 +873,52 @@ function runExperiment(pid, age, fnNum) {
     }
 
     // ================================================================
-    // buildAppleDragTrial(opts)
-    // Familiarization trials (Fam_3, Fam_5, Fam_8, Fam_10): the apple is a
-    // free sprite that starts at the same spot it occupies baked into the
-    // *_1/_3 background, can be dragged left/right along the gray bar, and
-    // stops wherever the pointer/touch is released (re-draggable after).
-    // OK appears after the first drag; clicking/tapping it locks the apple
-    // and advances. Final position is recorded in trial data.
-    // ================================================================
-    function buildAppleDragTrial(opts) {
-        return {
-            type: jsPsychHtmlButtonResponse,
-            stimulus: stageHtml(opts.background,
-                '<img id="apple-sprite" class="drag-sprite" src="assets/images/apple.png" ' +
-                'style="left:' + APPLE_START_X + '%; top:' + APPLE_START_Y + '%; width:4%;">'),
-            choices: ['OK'],
-            button_html: function() {
-                return '<button id="ok-btn" class="jspsych-btn stage-btn" ' +
-                       'style="display:none;"><img src="assets/images/ok_button.png"></button>';
-            },
-            data: { task: opts.task },
-            on_load: function() {
-                anchorBtnGroupInStage();
-                var apple  = document.getElementById('apple-sprite');
-                var okBtn  = document.getElementById('ok-btn');
-
-                var hasInteracted = false;
-                var currentXPct   = APPLE_START_X;
-                var firstMoveTs   = null;
-                var startTs       = performance.now();
-
-                function updatePosition(clientX) {
-                    var stage = document.querySelector('.stage');
-                    var rect  = stage.getBoundingClientRect();
-                    var xPct  = ((clientX - rect.left) / rect.width) * 100;
-                    xPct = Math.max(APPLE_MIN_X, Math.min(APPLE_MAX_X, xPct));
-                    currentXPct = xPct;
-                    apple.style.left = xPct + '%';
-                    if (!hasInteracted) {
-                        hasInteracted = true;
-                        firstMoveTs = performance.now() - startTs;
-                        okBtn.style.display = 'inline-block';
-                    }
-                }
-
-                var dragHandlers = attachUnifiedInput(apple, {
-                    down: function(e) { e.preventDefault(); updatePosition(e.clientX); },
-                    move: function(e) { e.preventDefault(); updatePosition(e.clientX); },
-                    up:   function() {}
-                });
-
-                okBtn.addEventListener('click', function() {
-                    stopAllAudio();
-                    playAudio('assets/audio/ok_button_click.mp3');
-                    apple.classList.add('is-locked');
-                    dragHandlers.destroy();
-                });
-
-                window._appleTrialData = {
-                    finalPct:    function() { return currentXPct; },
-                    interacted:  function() { return hasInteracted; },
-                    firstMoveMs: function() { return firstMoveTs ? Math.round(firstMoveTs) : null; }
-                };
-            },
-            on_finish: function(data) {
-                stopAllAudio();
-                if (window._appleTrialData) {
-                    data.apple_final_pct    = window._appleTrialData.finalPct();
-                    data.interacted         = window._appleTrialData.interacted();
-                    data.first_move_rt_ms   = window._appleTrialData.firstMoveMs();
-                    window._appleTrialData  = null;
-                }
-            }
-        };
-    }
-
-    // ================================================================
     // buildPlacementTrial(opts)
-    // Shared by training (response half) and testing trials: the ball
-    // appears static on the gray bar at opts.input_value (% distance from
-    // the bar's right/fork end); the duck is a free sprite the child drags
-    // left/right along the white ground line to predict where the ball will
-    // land. OK appears after the first duck drag; clicking it locks the
-    // duck in place. For training, the timeline pushes a companion
-    // buildLandingFeedbackTrial right after this one; for testing, nothing
-    // follows and there is no feedback / ball flight shown.
+    // Training (response half) and testing: the ball (and, for function 3,
+    // the cannon) sits at rest for opts.input_value; the duck stands on the
+    // track. The duck is locked for DUCK_UNLOCK_MS, then the child drags it
+    // left/right along the track (its red glove dot = the prediction). OK
+    // appears after the first move; tapping OK freezes the duck and records
+    // response_pct. Training pushes buildLandingFeedbackTrial right after;
+    // testing has no feedback.
     // ================================================================
     function buildPlacementTrial(opts) {
-        var ballStartX = BAR_RIGHT - (opts.input_value / 100) * (BAR_RIGHT - BAR_LEFT);
-
+        var sc = scene(opts.input_value, opts.true_output);
         return {
             type: jsPsychHtmlButtonResponse,
-            stimulus: stageHtml(TRAINING_BG,
-                '<img id="ball-sprite" class="drag-sprite is-locked" src="assets/images/ball.png" ' +
-                    'style="left:' + ballStartX + '%; top:' + BAR_Y + '%; width:3%;">' +
-                '<img id="duck-sprite" class="drag-sprite anchor-duck-arrow" src="assets/images/duck.png" ' +
-                    'style="left:' + DUCK_DEFAULT_X + '%; top:' + LINE_Y + '%; width:9%;">'),
+            stimulus: stageHtml(TRIAL_BG, sc.html + duckImgHtml(DUCK_DEFAULT_X, true), RAISE_BTNS),
             choices: ['OK'],
             button_html: function() {
                 return '<button id="ok-btn" class="jspsych-btn stage-btn" ' +
                        'style="display:none;"><img src="assets/images/ok_button.png"></button>';
             },
-            data: {
+            data: Object.assign({
                 task:            opts.task,
                 input_value:     opts.input_value,
-                true_output:     opts.true_output !== undefined ? opts.true_output : null,
+                true_output:     opts.true_output,
                 trial_index:     opts.trial_index,
-                canonical_index: opts.canonical_index !== undefined ? opts.canonical_index : null
-            },
+                canonical_index: opts.canonical_index !== undefined ? opts.canonical_index : null,
+                training_block:  opts.training_block !== undefined ? opts.training_block : null,
+                test_block_type: opts.test_block_type || null,
+                test_block_position: opts.test_block_position !== undefined ? opts.test_block_position : null
+            }, sc.data),
             on_load: function() {
                 anchorBtnGroupInStage();
                 var duck  = document.getElementById('duck-sprite');
                 var okBtn = document.getElementById('ok-btn');
 
                 var hasInteracted = false;
+                var locked        = false;
                 var currentXPct   = DUCK_DEFAULT_X;
                 var firstMoveTs   = null;
                 var startTs       = performance.now();
+                var dragHandlers  = null;
 
                 function updatePosition(clientX) {
-                    var stage = document.querySelector('.stage');
-                    var rect  = stage.getBoundingClientRect();
-                    var xPct  = ((clientX - rect.left) / rect.width) * 100;
-                    xPct = Math.max(LINE_LEFT, Math.min(LINE_RIGHT, xPct));
+                    if (locked) return;
+                    var rect = document.querySelector('.stage').getBoundingClientRect();
+                    var xPct = ((clientX - rect.left) / rect.width) * 100;
+                    xPct = Math.max(DUCK_MIN_X, Math.min(DUCK_MAX_X, xPct));
                     currentXPct = xPct;
                     duck.style.left = xPct + '%';
                     if (!hasInteracted) {
@@ -902,18 +928,21 @@ function runExperiment(pid, age, fnNum) {
                     }
                 }
 
-                var dragHandlers = attachUnifiedInput(duck, {
-                    down: function(e) { e.preventDefault(); updatePosition(e.clientX); },
-                    move: function(e) { e.preventDefault(); updatePosition(e.clientX); },
-                    up:   function() {}
-                });
-
-                setTimeout(function() { playAudio(opts.place_audio); }, 700);
+                jsPsych.pluginAPI.setTimeout(function() {
+                    if (locked) return;
+                    duck.classList.remove('is-locked');
+                    dragHandlers = attachUnifiedInput(duck, {
+                        down: function(e) { e.preventDefault(); updatePosition(e.clientX); },
+                        move: function(e) { e.preventDefault(); updatePosition(e.clientX); },
+                        up:   function() {}
+                    });
+                }, DUCK_UNLOCK_MS);
 
                 okBtn.addEventListener('click', function() {
+                    locked = true;
                     playAudio('assets/audio/ok_button_click.mp3');
                     duck.classList.add('is-locked');
-                    dragHandlers.destroy();
+                    if (dragHandlers) dragHandlers.destroy();
                 });
 
                 window._placementTrialData = {
@@ -923,10 +952,8 @@ function runExperiment(pid, age, fnNum) {
                 };
             },
             on_finish: function(data) {
-                stopAllAudio();
                 if (window._placementTrialData) {
-                    var responsePct = ((window._placementTrialData.finalPct() - LINE_LEFT) /
-                                        (LINE_RIGHT - LINE_LEFT)) * 100;
+                    var responsePct = trackOutput(TRACK, window._placementTrialData.finalPct());
                     data.response_pct     = responsePct;
                     data.interacted       = window._placementTrialData.interacted();
                     data.first_move_rt_ms = window._placementTrialData.firstMoveMs();
@@ -940,495 +967,85 @@ function runExperiment(pid, age, fnNum) {
 
     // ================================================================
     // buildLandingFeedbackTrial(opts)
-    // Training only (no testing counterpart). Redraws the duck frozen at
-    // the response just recorded, then animates the ball: it rolls the
-    // full length of the gray bar to the fork, then falls in a half
-    // parabola (zero initial vertical velocity, so x is linear in time and
-    // y grows with t^2 -- true projectile-off-a-ledge motion) to land at
-    // opts.true_output on the white ground line. landed_audio plays once
-    // it lands; next appears once that finishes.
+    // Training only. Redraws the duck frozen at the response just recorded,
+    // then flies the ball to opts.true_output (see scene()). The next button
+    // appears once it has landed.
     // ================================================================
     function buildLandingFeedbackTrial(opts) {
-        var ballStartX = BAR_RIGHT - (opts.input_value / 100) * (BAR_RIGHT - BAR_LEFT);
-        var landingX   = LINE_LEFT + (opts.true_output / 100) * (LINE_RIGHT - LINE_LEFT);
-
+        var sc = scene(opts.input_value, opts.true_output);
         return {
             type: jsPsychHtmlButtonResponse,
-            // NOTE: must be a plain function, evaluated lazily by jsPsych right
-            // before this trial displays -- NOT an IIFE. An IIFE here would run
-            // at timeline-build time (inside the training for-loop, before
-            // jsPsych.run() starts), when window._lastDuckResponsePct hasn't
-            // been set by any trial yet, so the duck would always render at
-            // the fallback position instead of the child's actual response.
+            // A plain function, evaluated right before the trial displays, so
+            // it sees the response recorded by the placement trial just before.
             stimulus: function() {
                 var duckPct = (typeof window._lastDuckResponsePct === 'number')
-                              ? window._lastDuckResponsePct : 0;
-                var duckX = LINE_LEFT + (duckPct / 100) * (LINE_RIGHT - LINE_LEFT);
-                return stageHtml(TRAINING_BG,
-                    '<img id="ball-sprite" class="drag-sprite is-locked" src="assets/images/ball.png" ' +
-                        'style="left:' + ballStartX + '%; top:' + BAR_Y + '%; width:3%;">' +
-                    '<img id="duck-sprite" class="drag-sprite anchor-duck-arrow is-locked" src="assets/images/duck.png" ' +
-                        'style="left:' + duckX + '%; top:' + LINE_Y + '%; width:9%;">');
+                              ? window._lastDuckResponsePct : 50;
+                return stageHtml(TRIAL_BG, sc.html + duckImgHtml(trackX(TRACK, duckPct), true), RAISE_BTNS);
             },
             choices: ['next'],
             button_html: function() {
                 return '<button id="landed-next-btn" class="jspsych-btn stage-btn" ' +
                        'style="display:none;"><img src="assets/images/next_button.png"></button>';
             },
-            data: {
-                task:        'training_feedback',
-                input_value: opts.input_value,
-                true_output: opts.true_output,
-                trial_index: opts.trial_index
-            },
+            data: Object.assign({
+                task:           'training_feedback',
+                input_value:    opts.input_value,
+                true_output:    opts.true_output,
+                trial_index:    opts.trial_index,
+                training_block: opts.training_block
+            }, sc.data),
             on_load: function() {
                 anchorBtnGroupInStage();
                 var ball = document.getElementById('ball-sprite');
-
-                setTimeout(function() {
-                    // Phase 1: roll along the bar to the fork/launch point.
-                    animate(700, function(t) {
-                        ball.style.left = lerp(ballStartX, BAR_RIGHT, t) + '%';
-                    }, function() {
-                        // Phase 2: half parabola down to the landing spot.
-                        animate(700, function(t) {
-                            ball.style.left = lerp(BAR_RIGHT, landingX, t) + '%';
-                            ball.style.top  = lerp(BAR_Y, BALL_LANDING_Y, t * t) + '%';
-                        }, function() {
-                            setTimeout(function() {
-                                var audio = playAudio(opts.landed_audio);
-                                window._lastDuckResponsePct = null;
-
-                                var revealed = false;
-                                function revealBtn() {
-                                    if (revealed) return;
-                                    revealed = true;
-                                    var btn = document.getElementById('landed-next-btn');
-                                    if (btn) {
-                                        btn.style.display = 'inline-block';
-                                        btn.addEventListener('click', function() {
-                                            playAudio('assets/audio/button_click.mp3');
-                                        });
-                                    }
-                                }
-                                audio.addEventListener('ended', revealBtn);
-                                audio.addEventListener('error', revealBtn);
-                                setTimeout(revealBtn, 15000);
-                            }, 300);
-                        });
-                    });
-                }, 400);
-            },
-            on_finish: function() { stopAllAudio(); }
-        };
-    }
-
-
-    // ================================================================
-    // buildRotatingDragTrial(opts)
-    // Function-3 (quadratic) familiarization trials (Fam_3/7/10): apple_slingshot
-    // is a free sprite pinned to FN3_FAM_PIVOT_X/Y by its own lower-right bar
-    // corner (APPLE_SLING_ANCHOR_X/Y) and rotated by dragging, instead of the
-    // original mechanic's straight-line slide. Same OK-appears-after-first-
-    // drag / lock-on-click pattern as buildAppleDragTrial.
-    // ================================================================
-    function buildRotatingDragTrial(opts) {
-        return {
-            type: jsPsychHtmlButtonResponse,
-            stimulus: stageHtml(opts.background, rotatingSpriteHtml({
-                id: 'sling-sprite', src: 'assets/images/apple_slingshot.png',
-                pivotX: FN3_FAM_PIVOT_X, pivotY: FN3_FAM_PIVOT_Y,
-                anchorX: APPLE_SLING_ANCHOR_X, anchorY: APPLE_SLING_ANCHOR_Y,
-                widthPct: APPLE_SLING_WIDTH_PCT, angleDeg: opts.startAngle,
-                extraClass: 'drag-sprite'
-            })),
-            choices: ['OK'],
-            button_html: function() {
-                return '<button id="ok-btn" class="jspsych-btn stage-btn" ' +
-                       'style="display:none;"><img src="assets/images/ok_button.png"></button>';
-            },
-            data: { task: opts.task },
-            on_load: function() {
-                anchorBtnGroupInStage();
-                var sprite = document.getElementById('sling-sprite');
-                var okBtn  = document.getElementById('ok-btn');
-
-                var hasInteracted = false;
-                var currentAngle  = opts.startAngle;
-                var firstMoveTs   = null;
-                var startTs       = performance.now();
-
-                function updateAngle(clientX, clientY) {
-                    var angle = angleFromClientPoint(FN3_FAM_PIVOT_X, FN3_FAM_PIVOT_Y, clientX, clientY);
-                    currentAngle = angle;
-                    sprite.style.transform = 'translate(-' + APPLE_SLING_ANCHOR_X + '%, -' +
-                        APPLE_SLING_ANCHOR_Y + '%) rotate(' + (-angle) + 'deg)';
-                    if (!hasInteracted) {
-                        hasInteracted = true;
-                        firstMoveTs = performance.now() - startTs;
-                        okBtn.style.display = 'inline-block';
-                    }
-                }
-
-                var dragHandlers = attachUnifiedInput(sprite, {
-                    down: function(e) { e.preventDefault(); updateAngle(e.clientX, e.clientY); },
-                    move: function(e) { e.preventDefault(); updateAngle(e.clientX, e.clientY); },
-                    up:   function() {}
-                });
-
-                okBtn.addEventListener('click', function() {
-                    stopAllAudio();
-                    playAudio('assets/audio/ok_button_click.mp3');
-                    sprite.classList.add('is-locked');
-                    dragHandlers.destroy();
-                });
-
-                window._slingTrialData = {
-                    finalAngle:  function() { return currentAngle; },
-                    interacted:  function() { return hasInteracted; },
-                    firstMoveMs: function() { return firstMoveTs ? Math.round(firstMoveTs) : null; }
-                };
-            },
-            on_finish: function(data) {
-                stopAllAudio();
-                if (window._slingTrialData) {
-                    data.apple_final_angle_deg = window._slingTrialData.finalAngle();
-                    data.interacted            = window._slingTrialData.interacted();
-                    data.first_move_rt_ms      = window._slingTrialData.firstMoveMs();
-                    window._slingTrialData     = null;
-                }
-            }
-        };
-    }
-
-    // ================================================================
-    // buildFn3PlacementTrial(opts)
-    // Function-3 training/testing placement half: ball+slingshot are STATIC
-    // this trial, rendered at the angle inputToAngle(opts.input_value) gives
-    // (the child does not rotate them -- only the duck is interactive, via
-    // the exact same drag mechanic and LINE_LEFT/RIGHT/Y constants as
-    // buildPlacementTrial). Kept as its own function rather than folded into
-    // buildPlacementTrial to avoid touching the working original mechanic.
-    // ================================================================
-    function buildFn3PlacementTrial(opts) {
-        var angle = inputToAngle(opts.input_value);
-
-        return {
-            type: jsPsychHtmlButtonResponse,
-            stimulus: function() {
-                var ballPos = arcPoint(FN3_PIVOT_X, FN3_PIVOT_Y, FN3_RADIUS, angle, FN3_BALL_PERP_OFFSET);
-                return stageHtml(TRAINING_BG_FN3,
-                    rotatingSpriteHtml({
-                        id: 'fn3-sling-sprite', src: 'assets/images/slingshot.png',
-                        pivotX: FN3_PIVOT_X, pivotY: FN3_PIVOT_Y,
-                        anchorX: SLINGSHOT_ANCHOR_X, anchorY: SLINGSHOT_ANCHOR_Y,
-                        widthPct: SLINGSHOT_WIDTH_PCT, angleDeg: angle
-                    }) +
-                    '<img id="ball-sprite" class="drag-sprite is-locked" src="assets/images/ball.png" ' +
-                        'style="left:' + ballPos.xPct + '%; top:' + ballPos.yPct + '%; width:' + BALL_WIDTH_PCT + '%;">' +
-                    '<img id="duck-sprite" class="drag-sprite anchor-duck-arrow" src="assets/images/duck.png" ' +
-                        'style="left:' + DUCK_DEFAULT_X + '%; top:' + LINE_Y + '%; width:9%;">'
-                );
-            },
-            choices: ['OK'],
-            button_html: function() {
-                return '<button id="ok-btn" class="jspsych-btn stage-btn" ' +
-                       'style="display:none;"><img src="assets/images/ok_button.png"></button>';
-            },
-            data: {
-                task:            opts.task,
-                input_value:     opts.input_value,
-                true_output:     opts.true_output !== undefined ? opts.true_output : null,
-                trial_index:     opts.trial_index,
-                canonical_index: opts.canonical_index !== undefined ? opts.canonical_index : null
-            },
-            on_load: function() {
-                anchorBtnGroupInStage();
-                var duck  = document.getElementById('duck-sprite');
-                var okBtn = document.getElementById('ok-btn');
-
-                // Re-place the ball against the real .stage box (the stimulus
-                // HTML could only use the window-size estimate).
-                var ball    = document.getElementById('ball-sprite');
-                var ballPos = arcPoint(FN3_PIVOT_X, FN3_PIVOT_Y, FN3_RADIUS, angle, FN3_BALL_PERP_OFFSET);
-                ball.style.left = ballPos.xPct + '%';
-                ball.style.top  = ballPos.yPct + '%';
-
-                var hasInteracted = false;
-                var currentXPct   = DUCK_DEFAULT_X;
-                var firstMoveTs   = null;
-                var startTs       = performance.now();
-
-                function updatePosition(clientX) {
-                    var stage = document.querySelector('.stage');
-                    var rect  = stage.getBoundingClientRect();
-                    var xPct  = ((clientX - rect.left) / rect.width) * 100;
-                    xPct = Math.max(LINE_LEFT, Math.min(LINE_RIGHT, xPct));
-                    currentXPct = xPct;
-                    duck.style.left = xPct + '%';
-                    if (!hasInteracted) {
-                        hasInteracted = true;
-                        firstMoveTs = performance.now() - startTs;
-                        okBtn.style.display = 'inline-block';
-                    }
-                }
-
-                var dragHandlers = attachUnifiedInput(duck, {
-                    down: function(e) { e.preventDefault(); updatePosition(e.clientX); },
-                    move: function(e) { e.preventDefault(); updatePosition(e.clientX); },
-                    up:   function() {}
-                });
-
-                setTimeout(function() { playAudio(opts.place_audio); }, 700);
-
-                okBtn.addEventListener('click', function() {
-                    playAudio('assets/audio/ok_button_click.mp3');
-                    duck.classList.add('is-locked');
-                    dragHandlers.destroy();
-                });
-
-                window._placementTrialData = {
-                    finalPct:    function() { return currentXPct; },
-                    interacted:  function() { return hasInteracted; },
-                    firstMoveMs: function() { return firstMoveTs ? Math.round(firstMoveTs) : null; }
-                };
-            },
-            on_finish: function(data) {
-                stopAllAudio();
-                if (window._placementTrialData) {
-                    var responsePct = ((window._placementTrialData.finalPct() - LINE_LEFT) /
-                                        (LINE_RIGHT - LINE_LEFT)) * 100;
-                    data.response_pct     = responsePct;
-                    data.interacted       = window._placementTrialData.interacted();
-                    data.first_move_rt_ms = window._placementTrialData.firstMoveMs();
-                    window._placementTrialData = null;
-                    window._lastDuckResponsePct = responsePct;
-                }
-            }
-        };
-    }
-
-    // ================================================================
-    // buildFn3LandingFeedbackTrial(opts)
-    // Function-3 training feedback: ball rolls inward along the CURRENT bar
-    // angle to the pivot (release point), then flies to true_output. Unlike
-    // the original mechanic's fixed half-parabola, the flight has a rise
-    // phase that scales with sin(angle) -- 0 at angle=0 (reduces to exactly
-    // the original half-parabola fall), maximal near angle=90 (high, narrow
-    // lob) -- purely a visual shape; the landing X always comes straight
-    // from true_output, never from simulating angle-based range.
-    // ================================================================
-    function buildFn3LandingFeedbackTrial(opts) {
-        var angle     = inputToAngle(opts.input_value);
-        var landingX  = LINE_LEFT + (opts.true_output / 100) * (LINE_RIGHT - LINE_LEFT);
-
-        return {
-            type: jsPsychHtmlButtonResponse,
-            stimulus: function() {
-                var ballStart = arcPoint(FN3_PIVOT_X, FN3_PIVOT_Y, FN3_RADIUS, angle, FN3_BALL_PERP_OFFSET);
-                var duckPct = (typeof window._lastDuckResponsePct === 'number')
-                              ? window._lastDuckResponsePct : 0;
-                var duckX = LINE_LEFT + (duckPct / 100) * (LINE_RIGHT - LINE_LEFT);
-                return stageHtml(TRAINING_BG_FN3,
-                    rotatingSpriteHtml({
-                        id: 'fn3-sling-sprite', src: 'assets/images/slingshot.png',
-                        pivotX: FN3_PIVOT_X, pivotY: FN3_PIVOT_Y,
-                        anchorX: SLINGSHOT_ANCHOR_X, anchorY: SLINGSHOT_ANCHOR_Y,
-                        widthPct: SLINGSHOT_WIDTH_PCT, angleDeg: angle
-                    }) +
-                    '<img id="ball-sprite" class="drag-sprite is-locked" src="assets/images/ball.png" ' +
-                        'style="left:' + ballStart.xPct + '%; top:' + ballStart.yPct + '%; width:' + BALL_WIDTH_PCT + '%;">' +
-                    '<img id="duck-sprite" class="drag-sprite anchor-duck-arrow is-locked" src="assets/images/duck.png" ' +
-                        'style="left:' + duckX + '%; top:' + LINE_Y + '%; width:9%;">'
-                );
-            },
-            choices: ['next'],
-            button_html: function() {
-                return '<button id="landed-next-btn" class="jspsych-btn stage-btn" ' +
-                       'style="display:none;"><img src="assets/images/next_button.png"></button>';
-            },
-            data: {
-                task:        'training_feedback',
-                input_value: opts.input_value,
-                true_output: opts.true_output,
-                trial_index: opts.trial_index
-            },
-            on_load: function() {
-                anchorBtnGroupInStage();
-                var ball      = document.getElementById('ball-sprite');
-                var ballStart = arcPoint(FN3_PIVOT_X, FN3_PIVOT_Y, FN3_RADIUS, angle, FN3_BALL_PERP_OFFSET);
-                // Snap to the real-stage position now, not 400 ms later when
-                // the roll starts (avoids a visible jump).
-                ball.style.left = ballStart.xPct + '%';
-                ball.style.top  = ballStart.yPct + '%';
-
-                function revealNext() {
-                    setTimeout(function() {
-                        var audio = playAudio(opts.landed_audio);
-                        window._lastDuckResponsePct = null;
-
-                        var revealed = false;
-                        function revealBtn() {
-                            if (revealed) return;
-                            revealed = true;
+                window._lastDuckResponsePct = null;
+                jsPsych.pluginAPI.setTimeout(function() {
+                    animatePath(ball, sc.segments, function() {
+                        jsPsych.pluginAPI.setTimeout(function() {
                             var btn = document.getElementById('landed-next-btn');
-                            if (btn) {
-                                btn.style.display = 'inline-block';
-                                btn.addEventListener('click', function() {
-                                    playAudio('assets/audio/button_click.mp3');
-                                });
-                            }
-                        }
-                        audio.addEventListener('ended', revealBtn);
-                        audio.addEventListener('error', revealBtn);
-                        setTimeout(revealBtn, 15000);
-                    }, 300);
-                }
-
-                setTimeout(function() {
-                    // Phase 0: roll inward along the bar to the pivot/release point.
-                    animate(500, function(t) {
-                        ball.style.left = lerp(ballStart.xPct, FN3_PIVOT_X, t) + '%';
-                        ball.style.top  = lerp(ballStart.yPct, FN3_PIVOT_Y, t) + '%';
-                    }, function() {
-                        var angleRad     = (angle * Math.PI) / 180;
-                        var riseAmount   = FN3_MAX_RISE_PCT * Math.sin(angleRad);
-                        var riseDuration = Math.round(600 * (riseAmount / FN3_MAX_RISE_PCT));
-                        var fallDuration = 700;
-                        var totalDuration = riseDuration + fallDuration;
-                        var midX  = lerp(FN3_PIVOT_X, landingX, riseDuration / totalDuration);
-                        var peakY = FN3_PIVOT_Y - riseAmount;
-
-                        function fall() {
-                            animate(fallDuration, function(t) {
-                                ball.style.left = lerp(midX, landingX, t) + '%';
-                                ball.style.top  = lerp(peakY, BALL_LANDING_Y, t * t) + '%';
-                            }, revealNext);
-                        }
-
-                        if (riseDuration > 0) {
-                            // Phase 1: rise (ease-out -- decelerating, like gravity slowing an ascent).
-                            animate(riseDuration, function(t) {
-                                ball.style.left = lerp(FN3_PIVOT_X, midX, t) + '%';
-                                ball.style.top  = lerp(FN3_PIVOT_Y, peakY, t * (2 - t)) + '%';
-                            }, fall);
-                        } else {
-                            // angle ~= 0: no rise, identical to the original half-parabola.
-                            fall();
-                        }
+                            if (!btn) return;
+                            btn.style.display = 'inline-block';
+                            btn.addEventListener('click', function() {
+                                playAudio('assets/audio/button_click.mp3');
+                            });
+                        }, 500);
                     });
                 }, 400);
-            },
-            on_finish: function() { stopAllAudio(); }
+            }
         };
     }
 
 
     // ================================================================
-    // PRELOAD
-    // continue_after_error keeps the study running even if a filename below
-    // doesn't match what's actually in assets/ (broken-image placeholder /
-    // silent audio instead of a hard stop).
+    // PRELOAD (only this function's assets)
+    // continue_after_error keeps the study running even if a file is missing.
     // ================================================================
-    // Function 3 (quadratic) uses a completely different asset set for
-    // familiarization/training/testing (see the fnNum===3 branch below) --
-    // only preload the set that's actually needed for this session.
-    var preload = (fnNum === 3) ? {
+    timeline.push({
         type: jsPsychPreload,
         images: [
             'assets/images/main.jpeg',
-            'assets/images/Intro_5.jpeg',
-            'assets/images/Intro_6.jpeg',
-            'assets/images/Intro_7.jpeg',
-            'assets/images/Intro_8.jpeg',
-            'assets/images/Intro_9.jpeg',
-            'assets/images/Intro_10.jpeg',
-            'assets/images/Intro_11.jpeg',
-            'assets/images/Training_bg_fn3.jpeg',
-            'assets/images/Transition_bg_fn3.jpeg',
+            PASS_BG[0], PASS_BG[1], PASS_BG[2], TRIAL_BG, TEST_BLOCK_BG,
             'assets/images/next_button.png',
             'assets/images/ok_button.png',
-            'assets/images/apple_slingshot.png',
-            'assets/images/slingshot.png',
-            'assets/images/ball.png',
+            'assets/images/baseball.png',
             'assets/images/duck.png'
-        ],
+        ].concat(fnNum === 3 ? ['assets/images/launcher.png', 'assets/images/wheel.png'] : []),
         audio: [
             'assets/audio/background2.mp3',
             'assets/audio/button_click.mp3',
-            'assets/audio/ok_button_click.mp3',
-            'assets/audio/Audio_1.m4a',
-            'assets/audio/Audio_3.m4a',
-            'assets/audio/Audio_7.mp3',
-            'assets/audio/Audio_11.mp3',
-            'assets/audio/Audio_12.m4a',
-            'assets/audio/Audio_13.m4a',
-            'assets/audio/Audio_14.m4a',
-            'assets/audio/Audio_15.m4a',
-            'assets/audio/Audio_16.m4a',
-            'assets/audio/Audio_17.m4a',
-            'assets/audio/Audio_18.m4a'
+            'assets/audio/ok_button_click.mp3'
         ],
-        video: [
-            'assets/videos/CFL2_intro1.mp4',
-            'assets/videos/CFL2_intro6_7.mp4',
-            'assets/videos/CFL2_intro8_9.mp4',
-            'assets/videos/CFL2_intro10_11.mp4',
-            'assets/videos/CFL2_end.mp4'
-        ],
+        video: [INTRO_VIDEO, 'assets/videos/CFL2_end.mp4'],
         show_progress_bar: true,
         message: 'Getting the field ready...',
         continue_after_error: true
-    } : {
-        type: jsPsychPreload,
-        images: [
-            'assets/images/main.jpeg',
-            'assets/images/Intro_1.jpeg',
-            'assets/images/Intro_2.jpeg',
-            'assets/images/Intro_3.jpeg',
-            'assets/images/Intro_4.jpeg',
-            'assets/images/Training_bg.jpeg',
-            'assets/images/Transition_bg.jpeg',
-            'assets/images/next_button.png',
-            'assets/images/ok_button.png',
-            'assets/images/apple.png',
-            'assets/images/ball.png',
-            'assets/images/duck.png'
-        ],
-        audio: [
-            'assets/audio/background2.mp3',
-            'assets/audio/button_click.mp3',
-            'assets/audio/ok_button_click.mp3',
-            'assets/audio/Audio_1.m4a',
-            'assets/audio/Audio_2.m4a',
-            'assets/audio/Audio_3.m4a',
-            'assets/audio/Audio_4.m4a',
-            'assets/audio/Audio_5.m4a',
-            'assets/audio/Audio_6.mp3',
-            'assets/audio/Audio_7.mp3',
-            'assets/audio/Audio_8.m4a',
-            // Audio_9 intentionally not preloaded -- unused now that training
-            // is 3 blocks instead of 4, see the checkpoint comment below.
-            'assets/audio/Audio_10.m4a',
-            'assets/audio/Audio_11.mp3'
-        ],
-        video: [
-            'assets/videos/CFL2_intro1.mp4',
-            'assets/videos/CFL2_intro2_3.mp4',
-            'assets/videos/CFL2_intro4_5.mp4',
-            'assets/videos/CFL2_end.mp4'
-        ],
-        show_progress_bar: true,
-        message: 'Getting the field ready...',
-        continue_after_error: true
-    };
-    timeline.push(preload);
+    });
 
 
     // ================================================================
-    // INTRO
+    // INTRO: main.jpeg + background music + next, then the function's
+    // intro video (moves on 3 s after it ends).
     // ================================================================
-    var intro = {
+    timeline.push({
         type: jsPsychHtmlButtonResponse,
         stimulus: stageHtml('assets/images/main.jpeg'),
         choices: ['next'],
@@ -1446,221 +1063,77 @@ function runExperiment(pid, age, fnNum) {
             stopAllAudio();
             if (window.bgMusic) { window.bgMusic.pause(); window.bgMusic = null; }
         }
-    };
-    timeline.push(intro);
+    });
+    timeline.push(buildVideoTrial(INTRO_VIDEO, 'intro_video', INTRO_VIDEO_SEC, 3000));
 
 
-    var FN = FUNCTIONS[fnNum];
-    if (!FN) { console.error('No function definition for fnNum=' + fnNum); return; }
-
-    // Function 3 (quadratic) uses an entirely different familiarization /
-    // training / testing story -- a rotating slingshot instead of a sliding
-    // one -- while intro, ending, and data-save stay identical either way
-    // (see below). Functions 1/2/4 keep the original apple-catching flow.
-    if (fnNum === 3) {
-
-        // ============================================================
-        // CFL2-QUADRATIC FAMILIARIZATION PHASE (rotating slingshot story)
-        // ============================================================
-        var TRAINING_BG_FN3 = 'assets/images/Training_bg_fn3.jpeg';
-
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro1.mp4', 'fam_1', 14.4));
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Intro_5.jpeg', audio: 'assets/audio/Audio_1.m4a', task: 'fam_2',
-            autoAdvance: true
-        }));
-        timeline.push(buildRotatingDragTrial({
-            background: 'assets/images/Intro_6.jpeg', task: 'fam_3', startAngle: FAM3_START_ANGLE
-        }));
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro6_7.mp4', 'fam_4', 21.0));
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Intro_7.jpeg', audio: 'assets/audio/Audio_12.m4a', task: 'fam_5'
-        }));
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Intro_8.jpeg', audio: 'assets/audio/Audio_13.m4a', task: 'fam_6'
-        }));
-        timeline.push(buildRotatingDragTrial({
-            background: 'assets/images/Intro_9.jpeg', task: 'fam_7', startAngle: FAM7_START_ANGLE
-        }));
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro8_9.mp4', 'fam_8', 28.7));
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Intro_10.jpeg', audio: 'assets/audio/Audio_13.m4a', task: 'fam_9'
-        }));
-        timeline.push(buildRotatingDragTrial({
-            background: 'assets/images/Intro_11.jpeg', task: 'fam_10', startAngle: FAM10_START_ANGLE
-        }));
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro10_11.mp4', 'fam_11', 20.0));
-
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Transition_bg_fn3.jpeg', audio: 'assets/audio/Audio_3.m4a', task: 'transition_1'
-        }));
-
-
-        // ============================================================
-        // CFL2-QUADRATIC TRAINING PHASE
-        // ============================================================
-        for (var i3 = 0; i3 < FN.training.inputs.length; i3++) {
-            var isFirst3 = (i3 === 0);
-            timeline.push(buildFn3PlacementTrial({
-                input_value: FN.training.inputs[i3],
-                true_output: FN.training.outputs[i3],
-                trial_index: i3 + 1,
-                task:        'training_response',
-                place_audio: isFirst3 ? 'assets/audio/Audio_14.m4a' : 'assets/audio/Audio_18.m4a'
-            }));
-            timeline.push(buildFn3LandingFeedbackTrial({
-                input_value:  FN.training.inputs[i3],
-                true_output:  FN.training.outputs[i3],
-                trial_index:  i3 + 1,
-                landed_audio: isFirst3 ? 'assets/audio/Audio_15.m4a' : 'assets/audio/Audio_7.mp3'
-            }));
-
-            // Same 3-block schedule as the original flow (see the comment
-            // there for why there's no "before block 4"), with fn3's own
-            // checkpoint narration.
-            if (i3 + 1 === 6) {
-                timeline.push(buildAudioGatedTrial({
-                    background: TRAINING_BG_FN3, audio: 'assets/audio/Audio_16.m4a', task: 'before_block_2'
-                }));
-            } else if (i3 + 1 === 12) {
-                timeline.push(buildAudioGatedTrial({
-                    background: TRAINING_BG_FN3, audio: 'assets/audio/Audio_17.m4a', task: 'before_block_3'
-                }));
-            }
+    // ================================================================
+    // TRAINING: 3 blocks ("passes") of 6 trials. Each block opens with its
+    // Pass screen (transition / transition2 / transition3 + next). Each
+    // trial = placement (duck) + feedback (ball flight). No narration.
+    // ================================================================
+    var TRIALS_PER_BLOCK = 6;
+    for (var i = 0; i < FN.training.inputs.length; i++) {
+        var block = Math.floor(i / TRIALS_PER_BLOCK) + 1;
+        if (i % TRIALS_PER_BLOCK === 0) {
+            timeline.push(buildImageNextTrial(PASS_BG[block - 1], 'training_block_' + block + '_intro',
+                                              { training_block: block }));
         }
-
-
-        // ============================================================
-        // CFL2-QUADRATIC TESTING PHASE
-        // ============================================================
-        timeline.push(buildAudioGatedTrial({
-            background: TRAINING_BG_FN3, audio: 'assets/audio/Audio_11.mp3', task: 'transition_2'
+        timeline.push(buildPlacementTrial({
+            input_value:    FN.training.inputs[i],
+            true_output:    FN.training.outputs[i],
+            trial_index:    i + 1,
+            training_block: block,
+            task:           'training_response'
         }));
-
-        var testIndices3 = FN.testing.inputs.map(function(_, i) { return i; });
-        for (var k3 = testIndices3.length - 1; k3 > 0; k3--) {
-            var r3 = Math.floor(Math.random() * (k3 + 1));
-            var tmp3 = testIndices3[k3]; testIndices3[k3] = testIndices3[r3]; testIndices3[r3] = tmp3;
-        }
-
-        for (var j3 = 0; j3 < testIndices3.length; j3++) {
-            var ci3 = testIndices3[j3];
-            timeline.push(buildFn3PlacementTrial({
-                input_value:     FN.testing.inputs[ci3],
-                true_output:     FN.testing.outputs[ci3],
-                trial_index:     j3 + 1,
-                canonical_index: ci3 + 1,
-                task:            'testing',
-                place_audio:     'assets/audio/Audio_18.m4a'
-            }));
-        }
-
-    } else {
-
-        // ============================================================
-        // FAMILIARIZATION PHASE (apple-catching story) -- functions 1/2/4
-        // ============================================================
-        var TRAINING_BG = 'assets/images/Training_bg.jpeg';
-
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro1.mp4', 'fam_1', 14.4));
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Intro_1.jpeg', audio: 'assets/audio/Audio_1.m4a', task: 'fam_2',
-            autoAdvance: true
+        timeline.push(buildLandingFeedbackTrial({
+            input_value:    FN.training.inputs[i],
+            true_output:    FN.training.outputs[i],
+            trial_index:    i + 1,
+            training_block: block
         }));
-        timeline.push(buildAppleDragTrial({ background: 'assets/images/Intro_2.jpeg', task: 'fam_3' }));
-        // Fam_4 replaces the old Fam_4/5/6 (miss video, second apple drag, catch
-        // video) with a single combined clip showing both outcomes; there's now
-        // only one apple-drag attempt per background instead of two.
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro2_3.mp4', 'fam_4', 21.0));
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Intro_3.jpeg', audio: 'assets/audio/Audio_2.m4a', task: 'fam_7',
-            autoAdvance: true
-        }));
-        timeline.push(buildAppleDragTrial({ background: 'assets/images/Intro_4.jpeg', task: 'fam_8' }));
-        // Fam_9 replaces the old Fam_9/10/11 (miss video, second apple drag,
-        // catch video) the same way.
-        timeline.push(buildVideoTrial('assets/videos/CFL2_intro4_5.mp4', 'fam_9', 22.8));
-
-        timeline.push(buildAudioGatedTrial({
-            background: 'assets/images/Transition_bg.jpeg', audio: 'assets/audio/Audio_3.m4a', task: 'transition_1'
-        }));
-
-
-        // ============================================================
-        // TRAINING PHASE
-        // ============================================================
-        for (var i = 0; i < FN.training.inputs.length; i++) {
-            var isFirst = (i === 0);
-            timeline.push(buildPlacementTrial({
-                input_value: FN.training.inputs[i],
-                true_output: FN.training.outputs[i],
-                trial_index: i + 1,
-                task:        'training_response',
-                place_audio: isFirst ? 'assets/audio/Audio_4.m4a' : 'assets/audio/Audio_6.mp3'
-            }));
-            timeline.push(buildLandingFeedbackTrial({
-                input_value:  FN.training.inputs[i],
-                true_output:  FN.training.outputs[i],
-                trial_index:  i + 1,
-                landed_audio: isFirst ? 'assets/audio/Audio_5.m4a' : 'assets/audio/Audio_7.mp3'
-            }));
-
-            // "Before block 2/3" checkpoints after the 6th/12th training trial.
-            // Only 3 training blocks now (18 trials total, see config/functions.js),
-            // so there's no "before block 4" checkpoint. Audio_9 ("let's start over
-            // and do this one more time") was written for a middle transition that
-            // no longer exists -- skipped. The trial-12 checkpoint, now the LAST
-            // block transition, uses Audio_10 ("let's do this for the last time")
-            // instead, since that's the one that semantically fits.
-            if (i + 1 === 6) {
-                timeline.push(buildAudioGatedTrial({
-                    background: TRAINING_BG, audio: 'assets/audio/Audio_8.m4a', task: 'before_block_2'
-                }));
-            } else if (i + 1 === 12) {
-                timeline.push(buildAudioGatedTrial({
-                    background: TRAINING_BG, audio: 'assets/audio/Audio_10.m4a', task: 'before_block_3'
-                }));
-            }
-        }
-
-
-        // ============================================================
-        // TESTING PHASE
-        // ============================================================
-        timeline.push(buildAudioGatedTrial({
-            background: TRAINING_BG, audio: 'assets/audio/Audio_11.mp3', task: 'transition_2'
-        }));
-
-        // Shuffle test trial order — Fisher-Yates, fresh random permutation per participant.
-        // canonical_index records which item from functions.js was shown (1-based),
-        // trial_index records the presentation position (1-based).
-        var testIndices = FN.testing.inputs.map(function(_, i) { return i; });
-        for (var k = testIndices.length - 1; k > 0; k--) {
-            var r = Math.floor(Math.random() * (k + 1));
-            var tmp = testIndices[k]; testIndices[k] = testIndices[r]; testIndices[r] = tmp;
-        }
-
-        for (var j = 0; j < testIndices.length; j++) {
-            var ci = testIndices[j];
-            // Testing trials use the same placement UI as training's response half,
-            // but there is no companion feedback trial: OK locks the duck and the
-            // trial ends immediately with no ball flight and no reveal of true_output.
-            timeline.push(buildPlacementTrial({
-                input_value:     FN.testing.inputs[ci],
-                true_output:     FN.testing.outputs[ci],
-                trial_index:     j + 1,
-                canonical_index: ci + 1,
-                task:            'testing',
-                place_audio:     'assets/audio/Audio_6.mp3'
-            }));
-        }
     }
+
+
+    // ================================================================
+    // TESTING: the 9 items split into 3 blocks -- left extrapolation
+    // (input < 25), interpolation (25-75), right extrapolation (> 75).
+    // Block order and the order within each block are shuffled per
+    // participant. Every block opens with transition4 (fn 3: background) + next. No feedback.
+    // canonical_index = which functions.js item (1-based); trial_index =
+    // presentation position across all 9 (1-based).
+    // ================================================================
+    var testBlocks = { left_extrapolation: [], interpolation: [], right_extrapolation: [] };
+    FN.testing.inputs.forEach(function(x, ci) {
+        var type = x < 25 ? 'left_extrapolation' : (x > 75 ? 'right_extrapolation' : 'interpolation');
+        testBlocks[type].push(ci);
+    });
+    var testBlockOrder = jsPsych.randomization.shuffle(Object.keys(testBlocks));
+    jsPsych.data.addProperties({ test_block_order: testBlockOrder.join('|') });
+
+    var testPos = 0;
+    testBlockOrder.forEach(function(type, bi) {
+        timeline.push(buildImageNextTrial(TEST_BLOCK_BG, 'testing_block_intro',
+                                          { test_block_type: type, test_block_position: bi + 1 }));
+        jsPsych.randomization.shuffle(testBlocks[type]).forEach(function(ci) {
+            testPos++;
+            timeline.push(buildPlacementTrial({
+                input_value:         FN.testing.inputs[ci],
+                true_output:         FN.testing.outputs[ci],
+                trial_index:         testPos,
+                canonical_index:     ci + 1,
+                test_block_type:     type,
+                test_block_position: bi + 1,
+                task:                'testing'
+            }));
+        });
+    });
 
 
     // ================================================================
     // ENDING
     // ================================================================
-    timeline.push(buildVideoTrial('assets/videos/CFL2_end.mp4', 'end', 15.4));
+    timeline.push(buildVideoTrial('assets/videos/CFL2_end.mp4', 'end', 15.4, 0));
 
     // ---- Data save ----
     // 1) OSF upload via DataPipe (uploadToDataPipe, top of the script):
